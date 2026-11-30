@@ -18,6 +18,7 @@
 """Tests for passata insert."""
 
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from textwrap import dedent
 
@@ -192,3 +193,46 @@ def test_insert_to_existing_nested_group_error() -> None:
 
     assert isinstance(result.exception, SystemExit)
     assert result.output == "internet/social is a group\n"
+
+
+def test_insert_new_entry_is_stamped(db: Path, stamping: datetime) -> None:
+    run(["insert", "new", "--password=pass"])
+
+    assert read(db) == dedent(f"""\
+        internet:
+          github:
+            password: gh
+            username: takis
+          reddit:
+            password: rdt
+            username: sakis
+        new:
+          password: pass
+          updated_at: {stamping}
+    """)
+
+
+def test_insert_existing_entry_restamps_only_it(db: Path, stamping: datetime) -> None:
+    db.write_text(
+        dedent("""\
+        internet:
+          github:
+            password: gh
+            updated_at: 2020-01-01 00:00:00+00:00
+          reddit:
+            password: rdt
+            updated_at: 2020-01-01 00:00:00+00:00
+    """),
+    )
+    run(["insert", "internet/reddit", "--force", "--password=new"])
+
+    assert read(db) == dedent(f"""\
+        internet:
+          github:
+            password: gh
+            updated_at: 2020-01-01 00:00:00+00:00
+          reddit:
+            password: new
+            updated_at: {stamping}
+            old_password: rdt
+    """)

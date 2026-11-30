@@ -19,6 +19,7 @@
 
 import os
 from collections.abc import Callable
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from textwrap import dedent
 
@@ -42,6 +43,34 @@ def no_schedule_clear_clipboard(monkeypatch: pytest.MonkeyPatch) -> None:
     clear the clipboard in the middle of subsequent test runs, causing flakiness.
     """
     monkeypatch.setattr(passata, "schedule_clear_clipboard", lambda _: None)
+
+
+@pytest.fixture(autouse=True)
+def no_stamp_updated(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep `updated_at` out of written databases unless `stamping` is requested."""
+    if "stamping" not in request.fixturenames:
+        monkeypatch.setattr(passata.DB, "stamp_updated", lambda _: None)
+
+
+NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+@pytest.fixture
+def stamping(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    """Enable `updated_at` stamping with a fixed current time."""
+    now = NOW.astimezone()
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
+            del tz
+            return now
+
+    monkeypatch.setattr(passata, "datetime", FixedDatetime)
+    return now
 
 
 @pytest.fixture

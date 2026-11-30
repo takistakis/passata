@@ -20,6 +20,7 @@
 # ruff: noqa: ARG001
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from textwrap import dedent
 
@@ -566,3 +567,57 @@ def test_edit_reconciles_revert_after_live_save(
     result = run(["edit", "internet/github"])
     assert result.exit_code == 0
     assert db.read_text() == original
+
+
+def test_edit_stamps_only_changed_entries(
+    db: Path,
+    stamping: datetime,
+    editor: Callable,
+) -> None:
+    db.write_text(
+        dedent("""\
+        bitbucket:
+          password: bb
+        github:
+          password: gh
+          updated_at: 2020-01-01 00:00:00+00:00
+        gitlab:
+          password: gl
+          updated_at: 2027-11-30 00:00:00+00:00
+        reddit:
+          password: rdt
+          updated_at: 2020-01-01 00:00:00+00:00
+    """),
+    )
+    editor(
+        updated=dedent("""\
+        bitbucket:
+          password: bb
+          updated_at: 1999-09-09 09:09:09+00:00
+        github:
+          password: gh
+          updated_at: 2020-01-01 00:00:00+00:00
+        gitlab:
+          password: gl
+          updated_at: 2028-11-30 00:00:00+00:00
+        reddit:
+          password: changed
+          updated_at: 2020-01-01 00:00:00+00:00
+    """),
+    )
+    run(["edit"])
+
+    assert read(db) == dedent(f"""\
+        bitbucket:
+          password: bb
+          updated_at: {stamping}
+        github:
+          password: gh
+          updated_at: 2020-01-01 00:00:00+00:00
+        gitlab:
+          password: gl
+          updated_at: {stamping}
+        reddit:
+          password: changed
+          updated_at: {stamping}
+    """)

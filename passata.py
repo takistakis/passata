@@ -36,6 +36,7 @@ import tempfile
 import threading
 import time
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 
@@ -51,6 +52,7 @@ if TYPE_CHECKING:  # pragma: no cover
 __version__ = "0.2.0"
 
 ENTROPY_WARNING_THRESHOLD = 32
+UPDATED_AT = "updated_at"
 
 
 Obj = dict[str, Any]
@@ -314,14 +316,22 @@ def to_dict(data: str | None) -> Node:
     return documents[0] if documents else {}
 
 
+class _NoAliasDumper(yaml.SafeDumper):
+    """Safe dumper that never emits anchors/aliases for repeated objects."""
+
+    def ignore_aliases(self, data: object) -> bool:  # noqa: ARG002
+        return True
+
+
 def to_string(data: Node | None) -> str:
     """Turn dict to yaml string."""
     # Return empty string for empty dict or None
     if not data:
         return ""
 
-    return yaml.safe_dump(
+    return yaml.dump(
         data,
+        Dumper=_NoAliasDumper,
         default_flow_style=False,
         allow_unicode=True,
         sort_keys=False,
@@ -423,6 +433,7 @@ class DB:
     def write(self, gpg_id: str, force: bool = True) -> None:
         """Write the database as an encrypted string."""
         assert self.path is not None
+        self.stamp_updated()
         self.sort()
         data = to_string(self.db)
         if data == self.data:
@@ -451,6 +462,22 @@ class DB:
             else:
                 self._context.call_on_close(self.finish)
             self.registered_post_write_hook = True
+
+    def stamp_updated(self) -> None:
+        """Set `updated_at` on entries that changed since the last read or write.
+
+        An entry counts as changed if it is new, moved or has any field
+        modified, including `updated_at` itself, so manual edits to the
+        timestamp are replaced with the current time.
+        """
+        previous = DB(path=None)
+        previous.db = to_dict(self.data)
+        now = datetime.now().astimezone().replace(microsecond=0)
+        for path in self:
+            entry = self.get(path)
+            assert entry is not None
+            if entry != previous.get(path):
+                entry[UPDATED_AT] = now
 
     def get(self, name: str | None) -> Node | None:
         """Return database, group or entry at the given path."""
