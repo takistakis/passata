@@ -18,6 +18,7 @@
 """Tests for passata mv."""
 
 from copy import deepcopy
+from datetime import datetime
 from textwrap import dedent
 
 import click
@@ -334,3 +335,19 @@ def test_mv_empty_group_overwrites_destination(db: Path) -> None:
     assert database.get("new/empty") == {}
     assert database.get("new/github") is not None
     assert database.get("empty") is None
+
+
+def test_mv_group_stamps_moved_entries(db: Path, stamping: datetime) -> None:
+    run(["mv", "internet", "web"])
+
+    assert read(db) == dedent(f"""\
+        web:
+          github:
+            password: gh
+            username: takis
+            updated_at: {stamping}
+          reddit:
+            password: rdt
+            username: sakis
+            updated_at: {stamping}
+    """)
