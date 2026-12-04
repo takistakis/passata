@@ -17,7 +17,10 @@
 
 """Tests for passata ls."""
 
+import shutil
+import subprocess
 from io import StringIO
+from pathlib import Path
 from textwrap import dedent
 
 import click
@@ -126,6 +129,83 @@ def test_ls_nested_group() -> None:
         social
         github
     """)
+
+
+@pytest.mark.usefixtures("nested_db")
+@pytest.mark.parametrize("option", ["-r", "--recursive"])
+def test_ls_recursive(option: str) -> None:
+    result = run(["ls", option])
+
+    assert result.exit_code == 0
+    assert result.output == dedent("""\
+        internet/social/reddit
+        internet/social/twitter
+        internet/github
+        server
+    """)
+    assert result.output == run(["find", "", "--no-tree"]).output
+
+
+@pytest.mark.usefixtures("nested_db")
+def test_ls_recursive_group() -> None:
+    result = run(["ls", "--recursive", "internet/"])
+
+    assert result.exit_code == 0
+    assert result.output == dedent("""\
+        internet/social/reddit
+        internet/social/twitter
+        internet/github
+    """)
+
+
+def test_ls_recursive_empty_group(nested_db: Path) -> None:
+    nested_db.write_text(nested_db.read_text() + "empty: {}\n")
+
+    result = run(["ls", "-r", "empty"])
+
+    assert result.exit_code == 0
+    assert result.output == ""
+
+
+@pytest.mark.usefixtures("nested_db")
+@pytest.mark.parametrize(
+    ("group", "message"),
+    [
+        ("nonexistent", "nonexistent not found\n"),
+        ("server", "server is an entry, not a group\n"),
+    ],
+)
+def test_ls_recursive_invalid_group(group: str, message: str) -> None:
+    result = run(["ls", "-r", group])
+
+    assert result.exit_code != 0
+    assert result.output == message
+
+
+@pytest.mark.parametrize("config", ["", "config with spaces.yml"])
+def test_completion_lists_recursive_paths(config: str) -> None:
+    zsh = shutil.which("zsh")
+    if zsh is None:
+        pytest.skip("zsh is not installed")
+    completion = Path(__file__).resolve().parents[2] / "_passata"
+    script = """\
+        function _arguments() { :; }
+        source "$1"
+        typeset -A opt_args
+        opt_args[--config]=$2
+        function passata() { printf '%s\\n' "$@"; }
+        _passata_paths
+    """
+
+    result = subprocess.run(
+        [zsh, "-f", "-c", script, "zsh", str(completion), config],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    expected = ["--config", config] if config else []
+    assert result.stdout.splitlines() == [*expected, "ls", "--recursive"]
 
 
 @pytest.mark.usefixtures("nested_db")

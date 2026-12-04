@@ -842,13 +842,22 @@ def config(obj: Obj, editor: str) -> None:
 
 
 @cli.command()
+@click.option(
+    "-r",
+    "--recursive",
+    is_flag=True,
+    help="List all entry paths recursively.",
+)
 @click.argument("group", required=False)
 @click.pass_obj
-def ls(obj: Obj, group: str | None) -> None:
+def ls(obj: Obj, group: str | None, recursive: bool) -> None:
     """List entries in the database or a group."""
     db: DB = obj["_db"]
     db.read()
-    db.ls(group)
+    if recursive:
+        db.paths(group)
+    else:
+        db.ls(group)
 
 
 @cli.command()
