@@ -24,6 +24,7 @@ from __future__ import annotations
 import atexit
 import errno
 import fcntl
+import json
 import math
 import os
 import random
@@ -1430,26 +1431,49 @@ def mv(obj: Obj, source: tuple[str, ...], dest: str, force: bool) -> None:
 
 
 # Autotype
-def active_window() -> tuple[str, str]:  # pragma: no cover
-    """Get active window id and name."""
-    window_id = out(["xdotool", "getactivewindow"])
-    window_name = out(["xdotool", "getwindowname", window_id])
-    return window_id, window_name
+def active_window() -> tuple[str, str]:
+    """Get the active window id and title for the detected session."""
+    if not wayland_session():
+        window_id = out(["xdotool", "getactivewindow"])
+        window_name = out(["xdotool", "getwindowname", window_id])
+        return window_id, window_name
+
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        window = json.loads(out(["hyprctl", "activewindow", "-j"]))
+        if not isinstance(window, dict):
+            die("Invalid active window data from Hyprland")
+        address = window.get("address", "")
+        title = window.get("title", "")
+        return (
+            address if isinstance(address, str) else "",
+            title if isinstance(title, str) else "",
+        )
+
+    return "", ""
 
 
 def keyboard(key: str, entry: Entry, delay: str) -> None:
-    """Simulate keyboard input for `key` using xdotool."""
+    """Simulate keyboard input for `key`."""
+    command = ["wtype"] if wayland_session() else ["xdotool"]
     if key[0] == "<" and key[-1] == ">":
         value = entry.get(key[1:-1])
         if not value:
             die(f"{key[1:-1]} not found")
         # `value` could be an int so we explicitly convert it to str
-        call(["xdotool", "type", "--clearmodifiers", "--delay", delay, str(value)])
+        if wayland_session():
+            command.extend(["-d", delay, str(value)])
+        else:
+            command.extend(["type", "--clearmodifiers", "--delay", delay, str(value)])
+        call(command)
     elif key[0] == "!":
         time.sleep(sleep_duration(key))
     else:
         # Release modifiers still held from the hotkey that started autotype.
-        call(["xdotool", "key", "--clearmodifiers", key])
+        if wayland_session():
+            command.extend(["-k", key])
+        else:
+            command.extend(["key", "--clearmodifiers", key])
+        call(command)
 
 
 def sleep_duration(key: str) -> float:
@@ -1516,7 +1540,7 @@ def autotype(obj: Obj, sequence: str, delay: str, menu: str | list[str]) -> None
         names.append(path)
         entryname = split_path(path)[-1]
         keywords = [entryname.lower(), *db.keywords(path)]
-        if any(keyword in title for keyword in keywords):
+        if title and any(keyword in title for keyword in keywords):
             matches.append(path)
 
     if len(matches) == 1:
@@ -1531,7 +1555,7 @@ def autotype(obj: Obj, sequence: str, delay: str, menu: str | list[str]) -> None
     keys = sequence.split() if sequence else get_autotype_keys(entry)
     validate_autotype_keys(keys, entry)
     for key in keys:
-        if active_window() != window:  # pragma: no cover
+        if window[0] and active_window() != window:
             die("Window has changed")
         keyboard(key, entry, delay)
 
