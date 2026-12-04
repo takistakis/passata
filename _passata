@@ -52,6 +52,7 @@ _passata() {
 
         ls)
           _arguments -s : \
+            '(-r --recursive)'{-r,--recursive}'[List all entry paths recursively]' \
             '(-h --help)'{-h,--help}'[Show help message and exit]' \
             '1::group:_complete_groups'
           ;;
@@ -141,8 +142,11 @@ _passata() {
 
 # Print every path in the database, one per line.
 _passata_paths() {
-  passata ${opt_args[--config]:+--config ${(Q)opt_args[--config]}} \
-    find "" --no-tree 2>/dev/null
+  local -a config_args
+  if [[ -n ${opt_args[--config]} ]]; then
+    config_args=(--config "${(Q)opt_args[--config]}")
+  fi
+  passata "${config_args[@]}" ls --recursive 2>/dev/null
 }
 
 # Complete a path one component at a time, like path completion does. Groups
