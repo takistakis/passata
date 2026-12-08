@@ -510,6 +510,28 @@ class DB:
 
         self.sort()
 
+    def insert(self, name: str, password: str, force: bool) -> str | None:
+        """Insert `password` into `name` without deleting everything else.
+
+        If `name` is already in the database, keep a backup of the old password.
+        Return the old password or None if there wasn't one.
+        """
+        self.read(lock=True)
+        entry = self.get(name)
+        if is_group(entry):
+            sys.exit(f"{name} is a group")
+        old_password = None
+        if entry is None:
+            self.put(name, {"password": password})
+        else:
+            if "password" in entry:
+                confirm(f"Overwrite {name}?", force)
+                old_password = str(entry["password"])
+                entry["old_password"] = old_password
+            entry["password"] = password
+
+        return old_password
+
     def pop(self, name: str | None, force: bool = False) -> Node | None:
         """Remove node at path and every empty ancestor, return the removed node."""
         parts = split_path(name)
@@ -543,6 +565,90 @@ class DB:
                 del parent_node[key]
 
         return result
+
+    def replace(self, name: str | None, data: Node) -> None:
+        """Replace a node atomically after validating the resulting database."""
+        pending = DB(path=None)
+        pending.db = deepcopy(self.db)
+        pending.put(name, data)
+        pending.validate()
+        self.db = pending.db
+
+    def remove(self, names: list[str], force: bool, recursive: bool) -> None:
+        """Remove entries or groups atomically."""
+        for name in names:
+            if is_group(self.get(name)) and not recursive:
+                sys.exit(f"Cannot remove '{name}': is a group, use -r to remove")
+
+        pending = DB(path=None)
+        pending.db = deepcopy(self.db)
+
+        if len(names) > 1:
+            confirm(f"Delete {len(names)} arguments?", force)
+            force = True
+
+        for name in names:
+            if not split_path(name):
+                pending.pop(name, force)
+            elif pending.pop(name, force) is None:
+                sys.exit(f"{name} not found")
+
+        self.db = pending.db
+
+    def _is_group_dest(self, dest: str) -> bool:
+        """Return whether dest is a group or is explicitly group-shaped."""
+        node = self.get(dest)
+        return dest.endswith("/") or is_group(node)
+
+    def _move_group(self, src: str, dest: str) -> None:
+        """Move a group."""
+        dest_stripped = dest.rstrip("/")
+        if self.get(dest_stripped) is not None:
+            sys.exit(f"{dest_stripped} already exists")
+        if dest_stripped.startswith(src + "/"):
+            sys.exit(f"Cannot move '{src}' into its own subdirectory")
+        group = self.pop(src, force=True)
+        self.put(dest_stripped, group, keep_empty=True)
+
+    def _move_entry(self, src: str, dest: str, force: bool) -> None:
+        """Move a single entry."""
+        if self._is_group_dest(dest):
+            dest_stripped = dest.rstrip("/")
+            entry_name = split_path(src)[-1]
+            newname = f"{dest_stripped}/{entry_name}" if dest_stripped else entry_name
+        else:
+            newname = dest
+        if is_group(self.get(src)) and newname.startswith(src + "/"):
+            sys.exit(f"Cannot move '{src}' into its own subdirectory")
+        if self.get(newname) is not None:
+            confirm(f"Overwrite {newname}?", force)
+        entry = self.pop(src, force=True)
+        self.put(newname, entry, keep_empty=True)
+
+    def move(self, source: tuple[str, ...], dest: str, force: bool) -> None:
+        """Move or rename entries and groups atomically."""
+        pending = DB(path=None)
+        pending.db = deepcopy(self.db)
+        group_dest = pending._is_group_dest(dest)
+        if len(source) > 1 and not group_dest:
+            sys.exit(f"{dest} is not a group")
+        for name in source:
+            src = name.rstrip("/")
+            if not split_path(src):
+                sys.exit("Cannot move the whole database")
+            src_node = pending.get(src)
+            if src_node is None:
+                sys.exit(f"{src} not found")
+            if not isinstance(src_node, dict):
+                sys.exit(f"{src} is not an entry or group")
+            if len(source) == 1 and is_group(src_node):
+                pending._move_group(src, dest)
+            else:
+                target = dest.rstrip("/") + "/" if group_dest else dest
+                pending._move_entry(src, target, force)
+
+        pending.validate()
+        self.db = pending.db
 
     def ls(self, name: str | None = None) -> None:
         """List the immediate children of the database or a group."""
@@ -962,31 +1068,6 @@ def show(obj: Obj, name: str | None, clip: bool, timeout: int) -> None:
         echo(to_string(entry).strip())
 
 
-def do_insert(obj: Obj, name: str, password: str, force: bool) -> str | None:
-    """Insert `password` into `name` without deleting everything else.
-
-    If `name` is already in the database, keep a backup of the old password.
-    Return the old password or None if there wasn't one.
-    """
-    db: DB = obj["_db"]
-    db.read(lock=True)
-    entry = db.get(name)
-    if is_group(entry):
-        sys.exit(f"{name} is a group")
-    old_password = None
-    if entry is None:
-        db.put(name, {"password": password})
-    else:
-        if "password" in entry:
-            confirm(f"Overwrite {name}?", force)
-            old_password = str(entry["password"])
-            entry["old_password"] = old_password
-        entry["password"] = password
-
-    db.write(obj["gpg_id"])
-    return old_password
-
-
 @cli.command()
 @click.argument("name")
 @force_option
@@ -998,7 +1079,9 @@ def insert(obj: Obj, name: str, force: bool, password: str) -> None:
     When overwriting an existing entry, the old password is kept in
     <old_password>.
     """
-    do_insert(obj, name, password, force)
+    db: DB = obj["_db"]
+    db.insert(name, password, force)
+    db.write(obj["gpg_id"])
 
 
 WORDLIST_DIRS = [
@@ -1153,6 +1236,7 @@ def generate(
     <old_password>.
     """
     obj: Obj = ctx.obj
+    db: DB = obj["_db"]
 
     def overridden_by_cli(from_config: str, from_cli: str) -> bool:
         """Return whether `from_cli` was given on the command line and wins."""
@@ -1173,7 +1257,8 @@ def generate(
     password = generate_password(length, entropy, charset, wordlist, force)
 
     if name:
-        old_password = do_insert(obj, name, password, force)
+        old_password = db.insert(name, password, force)
+        db.write(obj["gpg_id"])
         if clip and old_password is not None:
             to_clipboard(str(old_password), timeout=0)
             click.echo("Copied old password to clipboard.")
@@ -1213,11 +1298,7 @@ def edit(obj: Obj, name: str | None, editor: str) -> None:  # noqa: C901
     """Edit entry, group or the whole database."""
 
     def save(data: Node) -> None:
-        pending = DB(path=None)
-        pending.db = deepcopy(db.db)
-        pending.put(name, data)
-        pending.validate()
-        db.db = pending.db
+        db.replace(name, data)
         db.write(obj["gpg_id"])
 
     def parse(updated: str) -> Node:
@@ -1340,61 +1421,8 @@ def rm(obj: Obj, names: list[str], force: bool, recursive: bool) -> None:
     """Remove entries or groups."""
     db: DB = obj["_db"]
     db.read(lock=True)
-
-    # Require --recursive for group removal
-    for name in names:
-        if is_group(db.get(name)) and not recursive:
-            sys.exit(f"Cannot remove '{name}': is a group, use -r to remove")
-
-    pending = DB(path=None)
-    pending.db = deepcopy(db.db)
-
-    # With multiple arguments, ask once instead of once per argument
-    if len(names) > 1:
-        confirm(f"Delete {len(names)} arguments?", force)
-        force = True
-
-    for name in names:
-        if not split_path(name):
-            pending.pop(name, force)
-        elif pending.pop(name, force) is None:
-            sys.exit(f"{name} not found")
-
-    db.db = pending.db
+    db.remove(names, force, recursive)
     db.write(obj["gpg_id"])
-
-
-def _is_group_dest(db: DB, dest: str) -> bool:
-    """Return whether `dest` refers to a group, existing or hinted by a slash."""
-    node = db.get(dest)
-    return dest.endswith("/") or is_group(node)
-
-
-def _mv_group(db: DB, src: str, dest: str) -> None:
-    """Move (rename) a group."""
-    dest_stripped = dest.rstrip("/")
-    if db.get(dest_stripped) is not None:
-        sys.exit(f"{dest_stripped} already exists")
-    if dest_stripped.startswith(src + "/"):
-        sys.exit(f"Cannot move '{src}' into its own subdirectory")
-    group = db.pop(src, force=True)
-    db.put(dest_stripped, group, keep_empty=True)
-
-
-def _mv_entry(db: DB, src: str, dest: str, force: bool) -> None:
-    """Move (rename) a single entry into dest."""
-    if _is_group_dest(db, dest):
-        dest_stripped = dest.rstrip("/")
-        entry_name = split_path(src)[-1]
-        newname = f"{dest_stripped}/{entry_name}" if dest_stripped else entry_name
-    else:
-        newname = dest
-    if is_group(db.get(src)) and newname.startswith(src + "/"):
-        sys.exit(f"Cannot move '{src}' into its own subdirectory")
-    if db.get(newname) is not None:
-        confirm(f"Overwrite {newname}?", force)
-    entry = db.pop(src, force=True)
-    db.put(newname, entry, keep_empty=True)
 
 
 @cli.command(short_help="Move or rename entries.")
@@ -1406,28 +1434,7 @@ def mv(obj: Obj, source: tuple[str, ...], dest: str, force: bool) -> None:
     """Rename SOURCE to DEST or move SOURCE(s) to GROUP."""
     db: DB = obj["_db"]
     db.read(lock=True)
-
-    pending = DB(path=None)
-    pending.db = deepcopy(db.db)
-    group_dest = _is_group_dest(pending, dest)
-    if len(source) > 1 and not group_dest:
-        sys.exit(f"{dest} is not a group")
-    for name in source:
-        src = name.rstrip("/")
-        if not split_path(src):
-            sys.exit("Cannot move the whole database")
-        src_node = pending.get(src)
-        if src_node is None:
-            sys.exit(f"{src} not found")
-        if not isinstance(src_node, dict):
-            sys.exit(f"{src} is not an entry or group")
-        if len(source) == 1 and is_group(src_node):
-            _mv_group(pending, src, dest)
-        else:
-            target = dest.rstrip("/") + "/" if group_dest else dest
-            _mv_entry(pending, src, target, force)
-
-    db.db = pending.db
+    db.move(source, dest, force)
     db.write(obj["gpg_id"])
 
 

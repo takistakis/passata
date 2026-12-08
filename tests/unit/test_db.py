@@ -15,6 +15,7 @@
 # You should have received a copy of the GNU General Public License
 # along with passata.  If not, see <http://www.gnu.org/licenses/>.
 
+from copy import deepcopy
 from pathlib import Path
 from textwrap import dedent
 from typing import Any
@@ -59,6 +60,42 @@ def test_put_rejects_subpath_of_entry() -> None:
         match="'entry' is an entry, cannot create subpath",
     ):
         db.put("entry/child", {"password": "child"})
+
+
+class TestMutations:
+    """Test database mutations and their atomicity."""
+
+    def test_replace_is_atomic_on_validation_failure(self) -> None:
+        db = DB(path=None)
+        db.db = {"entry": {"password": "pass"}}
+
+        with pytest.raises(SystemExit, match="has mixed dict/non-dict values"):
+            db.replace("entry", {"password": "new", "nested": {"key": "value"}})
+
+        assert db.db == {"entry": {"password": "pass"}}
+
+    def test_remove_late_failure_is_atomic(self) -> None:
+        db = DB(path=None)
+        db.db = {"group": {"entry": {"password": "pass"}}}
+        original = deepcopy(db.db)
+
+        with pytest.raises(SystemExit, match="missing not found"):
+            db.remove(["group/entry", "missing"], force=True, recursive=False)
+
+        assert db.db == original
+
+    def test_move_late_failure_is_atomic(self) -> None:
+        db = DB(path=None)
+        db.db = {
+            "group": {"entry": {"password": "pass"}},
+            "target": {},
+        }
+        original = deepcopy(db.db)
+
+        with pytest.raises(SystemExit, match="missing not found"):
+            db.move(("group/entry", "missing"), "target/", force=True)
+
+        assert db.db == original
 
 
 class TestHooks:
