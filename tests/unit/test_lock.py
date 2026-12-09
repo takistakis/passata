@@ -84,7 +84,7 @@ def test_post_write_hook_runs_after_clipboard_with_lock_held(
             passata.lock_file(db)
         events.append("hook")
 
-    monkeypatch.setattr(passata.DB, "execute_post_write_hook", hook)
+    monkeypatch.setattr(passata.DB, "_execute_post_write_hook", hook)
     result = run(["generate", "internet/github", "--force"])
 
     assert result.exit_code == 0
@@ -105,7 +105,7 @@ def test_watcher_write_uses_command_context_for_hook(
             passata.lock_file(db)
         events.append("hook")
 
-    monkeypatch.setattr(passata.DB, "execute_post_write_hook", hook)
+    monkeypatch.setattr(passata.DB, "_execute_post_write_hook", hook)
     with click.Context(passata.cli, obj={}) as context:
         database = passata.DB(db)
         database.db = {"entry": {"password": "value"}}
@@ -129,7 +129,7 @@ def test_post_write_hook_failure_is_reported_without_changing_status(
         assert database.path == db
         passata.sys.exit("Post-write hook failed")
 
-    monkeypatch.setattr(passata.DB, "execute_post_write_hook", hook)
+    monkeypatch.setattr(passata.DB, "_execute_post_write_hook", hook)
     result = run(["rm", "--force", "internet/reddit"])
 
     assert result.exit_code == 0

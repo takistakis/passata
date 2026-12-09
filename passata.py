@@ -397,50 +397,31 @@ class DB:
         """Iterate over all entry paths in the database."""
         yield from self._walk(self.db, "")
 
-    def _walk(self, node: Node, prefix: str) -> Iterator[str]:
-        """Recursively walk the tree yielding paths to entries."""
-        for key, value in node.items():
-            path = f"{prefix}/{key}" if prefix else key
-            if is_group(value):
-                yield from self._walk(value, path)
-            else:
-                yield path
-
-    @staticmethod
-    def decrypt(path: Path) -> str:  # pragma: no cover
-        """Decrypt the contents of the given file using gpg."""
-        return out(["gpg", "-d", str(path)])
-
     def read(self, lock: bool = False) -> None:
         """Read, decrypt and validate the database."""
-        self.execute_pre_read_hook()
+        self._execute_pre_read_hook()
         assert self.path is not None
         if not self.path.is_file():
             sys.exit(f"Database file ({self.path}) does not exist")
         if lock:
             lock_file(self.path)
-        self.data = self.decrypt(self.path)
+        self.data = self._decrypt(self.path)
         try:
             self.db = to_dict(self.data)
         except yaml.error.YAMLError as error:
             sys.exit(f"Invalid database YAML: {error}")
         self.validate()
 
-    @staticmethod
-    def encrypt(data: str, gpg_id: str) -> str:  # pragma: no cover
-        """Encrypt given text using gpg."""
-        return out(["gpg", "-ear", gpg_id], input_=data)
-
     def write(self, gpg_id: str, force: bool = True) -> None:
         """Write the database as an encrypted string."""
         assert self.path is not None
         self._stamp_updated()
-        self.sort()
+        self._sort()
         data = to_string(self.db)
         if data == self.data:
             return
         confirm_overwrite(self.path, force)
-        encrypted = self.encrypt(data, gpg_id)
+        encrypted = self._encrypt(data, gpg_id)
         # Write to a temporary file, make sure the data has reached the
         # disk and replace the database with the temporary file using
         # Path.replace() which is guaranteed to be an atomic operation.
@@ -508,7 +489,7 @@ class DB:
             # Set the leaf
             node[parts[-1]] = subdict
 
-        self.sort()
+        self._sort()
 
     def insert(self, name: str, password: str, force: bool) -> str | None:
         """Insert `password` into `name` without deleting everything else.
@@ -595,36 +576,6 @@ class DB:
 
         self.db = pending.db
 
-    def _is_group_dest(self, dest: str) -> bool:
-        """Return whether dest is a group or is explicitly group-shaped."""
-        node = self.get(dest)
-        return dest.endswith("/") or is_group(node)
-
-    def _move_group(self, src: str, dest: str) -> None:
-        """Move a group."""
-        dest_stripped = dest.rstrip("/")
-        if self.get(dest_stripped) is not None:
-            sys.exit(f"{dest_stripped} already exists")
-        if dest_stripped.startswith(src + "/"):
-            sys.exit(f"Cannot move '{src}' into its own subdirectory")
-        group = self.pop(src, force=True)
-        self.put(dest_stripped, group, keep_empty=True)
-
-    def _move_entry(self, src: str, dest: str, force: bool) -> None:
-        """Move a single entry."""
-        if self._is_group_dest(dest):
-            dest_stripped = dest.rstrip("/")
-            entry_name = split_path(src)[-1]
-            newname = f"{dest_stripped}/{entry_name}" if dest_stripped else entry_name
-        else:
-            newname = dest
-        if is_group(self.get(src)) and newname.startswith(src + "/"):
-            sys.exit(f"Cannot move '{src}' into its own subdirectory")
-        if self.get(newname) is not None:
-            confirm(f"Overwrite {newname}?", force)
-        entry = self.pop(src, force=True)
-        self.put(newname, entry, keep_empty=True)
-
     def move(self, source: tuple[str, ...], dest: str, force: bool) -> None:
         """Move or rename entries and groups atomically."""
         pending = DB(path=None)
@@ -676,6 +627,143 @@ class DB:
         if lines:
             echo("\n".join(lines))
 
+    def find(self, names: Sequence[str]) -> DB:
+        """Find entries whose path or keywords match any of the given names."""
+        names = [name.lower() for name in names]
+        matches = DB(path=None)
+        for path in self:
+            components = split_path(path)
+            if any(
+                search_term in component.lower()
+                for search_term in names
+                for component in components
+            ):
+                matches.put(path, self.get(path))
+                continue
+            for keyword in self.keywords(path):
+                if any(search_term in keyword for search_term in names):
+                    matches.put(f"{path} ({keyword})", self.get(path))
+                    break
+
+        return matches
+
+    def keywords(self, name: str) -> list[str]:
+        """Return the entry's keywords field as a list of strings."""
+        entry = self.get(name)
+        assert entry is not None
+        keywords = entry.get("keywords")
+        if keywords is None:
+            return []
+        if not isinstance(keywords, list):
+            keywords = [keywords]
+        return [str(keyword).lower() for keyword in keywords]
+
+    def validate(self) -> None:
+        """Validate the database.
+
+        Exit if the database is not a valid Database. The root is always
+        a group. At every level, each child must be a dict. A group must
+        contain only dict values; an entry must contain only non-dict values.
+        """
+
+        def validate_group(node: Node, path: str) -> None:
+            for key, value in node.items():
+                if not isinstance(key, str):
+                    sys.exit("Database contains a non-string key")
+                current = f"{path}/{key}" if path else key
+                if not isinstance(value, dict):
+                    sys.exit(f"'{current}' is not a dict")
+                if is_group(value):
+                    validate_group(value, current)
+                elif any(isinstance(field, dict) for field in value.values()):
+                    sys.exit(f"Entry '{current}' has mixed dict/non-dict values")
+
+        if not isinstance(self.db, dict):
+            sys.exit("Database is not a dict")
+
+        validate_group(self.db, "")
+
+    @staticmethod
+    def _decrypt(path: Path) -> str:  # pragma: no cover
+        """Decrypt the contents of the given file using gpg."""
+        return out(["gpg", "-d", str(path)])
+
+    @staticmethod
+    def _encrypt(data: str, gpg_id: str) -> str:  # pragma: no cover
+        """Encrypt given text using gpg."""
+        return out(["gpg", "-ear", gpg_id], input_=data)
+
+    def _stamp_updated(self) -> None:
+        """Set `updated_at` on entries that changed since the last read or write.
+
+        An entry counts as changed if it is new, moved or has any field
+        modified, including `updated_at` itself, so manual edits to the
+        timestamp are replaced with the current time.
+        """
+        previous = DB(path=None)
+        previous.db = to_dict(self.data)
+        now = datetime.now().astimezone().replace(microsecond=0)
+        for path in self:
+            entry = self.get(path)
+            assert entry is not None
+            if entry != previous.get(path):
+                entry[UPDATED_AT] = now
+
+    def _sort(self) -> None:
+        """Sort entries at every level, groups first then alphabetically."""
+
+        def sort_node(node: Node) -> None:
+            for value in node.values():
+                if is_group(value):
+                    sort_node(value)
+            sorted_items = sorted(
+                node.items(),
+                key=lambda item: (not is_group(item[1]), item[0]),
+            )
+            node.clear()
+            node.update(sorted_items)
+
+        sort_node(self.db)
+
+    def _walk(self, node: Node, prefix: str) -> Iterator[str]:
+        """Recursively walk the tree yielding paths to entries."""
+        for key, value in node.items():
+            path = f"{prefix}/{key}" if prefix else key
+            if is_group(value):
+                yield from self._walk(value, path)
+            else:
+                yield path
+
+    def _is_group_dest(self, dest: str) -> bool:
+        """Return whether dest is a group or is explicitly group-shaped."""
+        node = self.get(dest)
+        return dest.endswith("/") or is_group(node)
+
+    def _move_group(self, src: str, dest: str) -> None:
+        """Move a group."""
+        dest_stripped = dest.rstrip("/")
+        if self.get(dest_stripped) is not None:
+            sys.exit(f"{dest_stripped} already exists")
+        if dest_stripped.startswith(src + "/"):
+            sys.exit(f"Cannot move '{src}' into its own subdirectory")
+        group = self.pop(src, force=True)
+        self.put(dest_stripped, group, keep_empty=True)
+
+    def _move_entry(self, src: str, dest: str, force: bool) -> None:
+        """Move a single entry."""
+        if self._is_group_dest(dest):
+            dest_stripped = dest.rstrip("/")
+            entry_name = split_path(src)[-1]
+            newname = f"{dest_stripped}/{entry_name}" if dest_stripped else entry_name
+        else:
+            newname = dest
+        if is_group(self.get(src)) and newname.startswith(src + "/"):
+            sys.exit(f"Cannot move '{src}' into its own subdirectory")
+        if self.get(newname) is not None:
+            confirm(f"Overwrite {newname}?", force)
+        entry = self.pop(src, force=True)
+        self.put(newname, entry, keep_empty=True)
+
     def _get_group(self, name: str | None) -> Node:
         """Return a group or exit with an appropriate error."""
         if not name:
@@ -720,109 +808,20 @@ class DB:
 
         return lines
 
-    def find(self, names: Sequence[str]) -> DB:
-        """Find entries whose path or keywords match any of the given names."""
-        names = [name.lower() for name in names]
-        matches = DB(path=None)
-        for path in self:
-            components = split_path(path)
-            if any(
-                search_term in component.lower()
-                for search_term in names
-                for component in components
-            ):
-                matches.put(path, self.get(path))
-                continue
-            for keyword in self.keywords(path):
-                if any(search_term in keyword for search_term in names):
-                    matches.put(f"{path} ({keyword})", self.get(path))
-                    break
-
-        return matches
-
-    def keywords(self, name: str) -> list[str]:
-        """Return the entry's keywords field as a list of strings."""
-        entry = self.get(name)
-        assert entry is not None
-        keywords = entry.get("keywords")
-        if keywords is None:
-            return []
-        if not isinstance(keywords, list):
-            keywords = [keywords]
-        return [str(keyword).lower() for keyword in keywords]
-
-    def _stamp_updated(self) -> None:
-        """Set `updated_at` on entries that changed since the last read or write.
-
-        An entry counts as changed if it is new, moved or has any field
-        modified, including `updated_at` itself, so manual edits to the
-        timestamp are replaced with the current time.
-        """
-        previous = DB(path=None)
-        previous.db = to_dict(self.data)
-        now = datetime.now().astimezone().replace(microsecond=0)
-        for path in self:
-            entry = self.get(path)
-            assert entry is not None
-            if entry != previous.get(path):
-                entry[UPDATED_AT] = now
-
-
-    def sort(self) -> None:
-        """Sort entries at every level, groups first then alphabetically."""
-
-        def sort_node(node: Node) -> None:
-            for value in node.values():
-                if is_group(value):
-                    sort_node(value)
-            sorted_items = sorted(
-                node.items(),
-                key=lambda item: (not is_group(item[1]), item[0]),
-            )
-            node.clear()
-            node.update(sorted_items)
-
-        sort_node(self.db)
-
-    def execute_pre_read_hook(self) -> None:
+    def _execute_pre_read_hook(self) -> None:
         """Execute pre-read hook if existing."""
         if self.pre_read_hook is not None:
             call(self.pre_read_hook)
 
-    def execute_post_write_hook(self) -> None:
+    def _execute_post_write_hook(self) -> None:
         """Execute post-write hook if existing."""
         if self.post_write_hook is not None:
             call(self.post_write_hook)
 
-    def validate(self) -> None:
-        """Validate the database.
-
-        Exit if the database is not a valid Database. The root is always
-        a group. At every level, each child must be a dict. A group must
-        contain only dict values; an entry must contain only non-dict values.
-        """
-
-        def validate_group(node: Node, path: str) -> None:
-            for key, value in node.items():
-                if not isinstance(key, str):
-                    sys.exit("Database contains a non-string key")
-                current = f"{path}/{key}" if path else key
-                if not isinstance(value, dict):
-                    sys.exit(f"'{current}' is not a dict")
-                if is_group(value):
-                    validate_group(value, current)
-                elif any(isinstance(field, dict) for field in value.values()):
-                    sys.exit(f"Entry '{current}' has mixed dict/non-dict values")
-
-        if not isinstance(self.db, dict):
-            sys.exit("Database is not a dict")
-
-        validate_group(self.db, "")
-
     def _finish(self) -> None:
         """Report post-write hook failures without changing the command's status."""
         try:
-            self.execute_post_write_hook()
+            self._execute_post_write_hook()
         except SystemExit as error:
             click.echo(str(error), err=True)
 

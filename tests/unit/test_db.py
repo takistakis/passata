@@ -107,7 +107,7 @@ class TestHooks:
         db: DB = DB(None)
         db.pre_read_hook = hook
 
-        db.execute_pre_read_hook()
+        db._execute_pre_read_hook()  # noqa: SLF001
 
         mock_call.assert_called_once_with(hook)
 
@@ -116,7 +116,7 @@ class TestHooks:
         db: DB = DB(None)
         db.pre_read_hook = None
 
-        db.execute_pre_read_hook()
+        db._execute_pre_read_hook()  # noqa: SLF001
 
         mock_call.assert_not_called()
 
@@ -126,7 +126,7 @@ class TestHooks:
         db: DB = DB(None)
         db.post_write_hook = hook
 
-        db.execute_post_write_hook()
+        db._execute_post_write_hook()  # noqa: SLF001
 
         mock_call.assert_called_once_with(hook)
 
@@ -135,7 +135,7 @@ class TestHooks:
         db: DB = DB(None)
         db.post_write_hook = None
 
-        db.execute_post_write_hook()
+        db._execute_post_write_hook()  # noqa: SLF001
 
         mock_call.assert_not_called()
 
@@ -224,7 +224,7 @@ class TestWrite:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(DB, "encrypt", lambda _, x, __: x)
+        monkeypatch.setattr(DB, "_encrypt", lambda _, x, __: x)
         db = DB(path=tmp_path / "test.db")
         db.db = {
             "zentry": {"password": "z"},
@@ -263,7 +263,7 @@ class TestWrite:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr(DB, "encrypt", lambda _, x, __: x)
+        monkeypatch.setattr(DB, "_encrypt", lambda _, x, __: x)
         db = DB(path=tmp_path / "test.db")
         db.db = {"group": {"entry": {"password": "pass"}}}
         db.data = ""  # differs from serialized db, so write proceeds
