@@ -29,8 +29,8 @@ from tests.helpers import run
 
 @pytest.fixture
 def cryptopatch(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(passata.DB, "encrypt", lambda _, x, __: x)
-    monkeypatch.setattr(passata.DB, "decrypt", lambda _, x: Path(x).read_text())
+    monkeypatch.setattr(passata.DB, "_encrypt", lambda _, x, __: x)
+    monkeypatch.setattr(passata.DB, "_decrypt", lambda _, x: Path(x).read_text())
 
 
 def assert_db_full() -> None:

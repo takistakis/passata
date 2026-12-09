@@ -75,8 +75,8 @@ def stamping(monkeypatch: pytest.MonkeyPatch) -> datetime:
 
 @pytest.fixture
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(passata.DB, "encrypt", lambda _, x, __: x)
-    monkeypatch.setattr(passata.DB, "decrypt", lambda _, x: Path(x).read_text())
+    monkeypatch.setattr(passata.DB, "_encrypt", lambda _, x, __: x)
+    monkeypatch.setattr(passata.DB, "_decrypt", lambda _, x: Path(x).read_text())
 
     confpath = tmp_path / "config.yml"
     dbpath = tmp_path / "passata.db"
@@ -107,8 +107,8 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def nested_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(passata.DB, "encrypt", lambda _, x, __: x)
-    monkeypatch.setattr(passata.DB, "decrypt", lambda _, x: Path(x).read_text())
+    monkeypatch.setattr(passata.DB, "_encrypt", lambda _, x, __: x)
+    monkeypatch.setattr(passata.DB, "_decrypt", lambda _, x: Path(x).read_text())
 
     confpath = tmp_path / "config.yml"
     dbpath = tmp_path / "passata.db"
