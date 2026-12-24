@@ -14,11 +14,11 @@ uninstall:
 	rm -f $(PREFIX)/share/zsh/site-functions/_passata
 
 test:
-	ruff format *.py tests
-	ruff check --fix *.py tests
-	coverage run -m pytest
-	coverage report
-	coverage html
-	mypy passata.py tests/ --disallow-untyped-defs
+	uv run ruff format *.py tests
+	uv run ruff check --fix *.py tests
+	uv run coverage run -m pytest
+	uv run coverage report
+	uv run coverage html
+	uv run mypy passata.py tests/ --disallow-untyped-defs
 
 .PHONY: install uninstall test

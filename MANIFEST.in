@@ -3,7 +3,7 @@ include _passata
 include COPYING
 include README.md
 include pyproject.toml
-include poetry.lock
+include uv.lock
 include Makefile
 include tests/*.py
 include wordlists/*.txt

@@ -1,27 +1,35 @@
-[tool.poetry]
+[project]
 name = "passata"
 version = "0.2.0"
 description = "A simple password manager, inspired by pass."
-authors = ["Panagiotis Ktistakis <panktist@gmail.com>"]
-license = "GPL-3.0-or-later"
+authors = [{ name = "Panagiotis Ktistakis", email = "panktist@gmail.com" }]
+requires-python = ">=3.11"
 readme = "README.md"
+license = "GPL-3.0-or-later"
+dependencies = [
+    "click>=8.5.1",
+    "pyyaml>=6.0.5",
+    "watchdog>=7.1.1",
+]
 
-[tool.poetry.dependencies]
-python = ">=3.10"
-click = "^8.1.8"
-pyyaml = "^6.0.3"
-watchdog = "^6.0.0"
+[dependency-groups]
+dev = [
+    "coverage",
+    "ipdb",
+    "mypy",
+    "pytest",
+    "types-pyyaml",
+    "ruff",
+]
 
-[tool.poetry.group.dev.dependencies]
-coverage = "*"
-ipdb = "*"
-mypy = "*"
-pytest = "*"
-types-pyyaml = "*"
-ruff = "*"
+[project.scripts]
+passata = "passata:cli"
+
+[tool.setuptools]
+py-modules = ["passata", "markov"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -33,12 +41,13 @@ ignore = [
     "FBT001",  # boolean-type-hint-positional-argument
     "FBT002",  # boolean-default-value-positional-argument
     "COM812",  # missing-trailing-comma
-    "PLR0913"  # too-many-arguments
+    "PLR0913", # too-many-arguments
+    "PLR0917"  # too-many-positional-arguments
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**.py" = ["D100", "D102", "D103", "D104", "PLR2004", "T201"]
 
 [build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
