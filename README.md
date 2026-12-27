@@ -40,6 +40,16 @@ pip3 install --break-system-packages --upgrade --user click pyyaml watchdog
 Install passata itself by running `sudo make install`, which also installs the
 wordlists and the zsh completion script.
 
+## Development
+
+This project uses [uv](https://docs.astral.sh/uv/) for dependency management.
+Run the test and quality-check suite with:
+
+```bash
+uv sync --dev
+make test
+```
+
 ## Zsh completion
 
 On macOS, zsh completion for passata entries does not work with the default
