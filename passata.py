@@ -24,6 +24,7 @@ from __future__ import annotations
 import atexit
 import errno
 import fcntl
+import io
 import json
 import math
 import os
@@ -44,11 +45,15 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 import click
 import watchdog.events
 import watchdog.observers
-import yaml
-import yaml.error
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+from ruamel.yaml.representer import SafeRepresenter
+from ruamel.yaml.resolver import VersionedResolver
 
 if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Iterator, Sequence
+
+    from ruamel.yaml.nodes import ScalarNode
 
 __version__ = "0.2.0"
 
@@ -310,18 +315,84 @@ def to_dict(data: str | None) -> Node:
     if not data:
         return {}
 
-    documents = list(yaml.safe_load_all(data))
+    documents = list(_yaml().load_all(data))
     if len(documents) > 1:
         message = "multiple documents"
-        raise yaml.error.YAMLError(message)
+        raise YAMLError(message)
     return documents[0] if documents else {}
 
 
-class _NoAliasDumper(yaml.SafeDumper):
-    """Safe dumper that never emits anchors/aliases for repeated objects."""
+def _implicit_resolvers() -> dict[str, list[tuple[str, re.Pattern[str]]]]:
+    """Return the plain scalar resolution rules, keyed by first character.
+
+    These are the YAML 1.2 core schema rules, except that only `~`, `null`, and
+    empty values are null. Anything else, including timestamps, is a string.
+    """
+    rules = [
+        ("null", r"~|null|", ["~", "n", ""]),
+        ("bool", r"true|True|TRUE|false|False|FALSE", list("tTfF")),
+        (
+            "int",
+            r"[-+]?[0-9]+|\+[-+][0-9]+|0o[-+]?[0-7]+|0x[-+]?[0-9a-fA-F]+",
+            list("-+0123456789"),
+        ),
+        (
+            "float",
+            (
+                r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?"
+                r"|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)"
+            ),
+            list("-+.0123456789"),
+        ),
+    ]
+    resolvers: dict[str, list[tuple[str, re.Pattern[str]]]] = {}
+    for name, pattern, first in rules:
+        rule = (f"tag:yaml.org,2002:{name}", re.compile(f"^(?:{pattern})$"))
+        for character in first:
+            resolvers.setdefault(character, []).append(rule)
+    return resolvers
+
+
+class _Resolver(VersionedResolver):
+    """Resolve plain scalars with passata's YAML 1.2 rules."""
+
+    _rules = _implicit_resolvers()
+
+    @property
+    def versioned_resolver(self) -> dict[str, list[tuple[str, re.Pattern[str]]]]:
+        return self._rules
+
+
+class _Representer(SafeRepresenter):
+    """Safe representer that keeps strings intact for YAML 1.2 readers."""
 
     def ignore_aliases(self, data: object) -> bool:  # noqa: ARG002
+        """Never emit anchors/aliases for repeated objects."""
         return True
+
+    def represent_str(self, data: str) -> ScalarNode:
+        """Double-quote strings with YAML 1.1 line breaks so they get escaped.
+
+        Otherwise they'd be written raw, and YAML 1.2 readers don't fold them.
+        """
+        if any(char in data for char in "\x85\u2028\u2029"):
+            return self.represent_scalar("tag:yaml.org,2002:str", data, style='"')
+        return super().represent_str(data)
+
+
+_Representer.add_representer(str, _Representer.represent_str)
+
+
+def _yaml() -> YAML:
+    """Return a safe YAML 1.2 loader/dumper."""
+    yaml = YAML(typ="safe", pure=True)
+    yaml.Resolver = _Resolver
+    yaml.Representer = _Representer
+    yaml.default_flow_style = False
+    yaml.allow_unicode = True
+    yaml.width = 4096  # don't wrap long values onto continuation lines
+    yaml.sort_base_mapping_type_on_output = False  # type: ignore[assignment]
+    return yaml
 
 
 def to_string(data: Node | None) -> str:
@@ -330,13 +401,9 @@ def to_string(data: Node | None) -> str:
     if not data:
         return ""
 
-    return yaml.dump(
-        data,
-        Dumper=_NoAliasDumper,
-        default_flow_style=False,
-        allow_unicode=True,
-        sort_keys=False,
-    )
+    stream = io.StringIO()
+    _yaml().dump(data, stream)
+    return stream.getvalue()
 
 
 # Config
@@ -348,7 +415,7 @@ def read_config(confpath: Path) -> Config:
         sys.exit("Run `passata init` first")
     except (OSError, UnicodeDecodeError) as error:
         sys.exit(f"Couldn't read configuration: {error}")
-    except yaml.error.YAMLError as error:
+    except YAMLError as error:
         sys.exit(f"Invalid configuration YAML: {error}")
     if not isinstance(config, dict):
         sys.exit("Invalid configuration")
@@ -408,7 +475,7 @@ class DB:
         self.data = self._decrypt(self.path)
         try:
             self.db = to_dict(self.data)
-        except yaml.error.YAMLError as error:
+        except YAMLError as error:
             sys.exit(f"Invalid database YAML: {error}")
         self.validate()
 
@@ -707,7 +774,7 @@ class DB:
             entry = self.get(path)
             assert entry is not None
             if entry != previous.get(path):
-                entry[UPDATED_AT] = now
+                entry[UPDATED_AT] = str(now)
 
     def _sort(self) -> None:
         """Sort entries at every level, groups first then alphabetically."""
@@ -1308,7 +1375,7 @@ def edit(obj: Obj, name: str | None, editor: str) -> None:  # noqa: C901
             return {}
         if not isinstance(data, dict):
             message = "Expected a mapping"
-            raise yaml.error.YAMLError(message)
+            raise YAMLError(message)
         return data
 
     class EventHandler(watchdog.events.FileSystemEventHandler):
@@ -1335,7 +1402,7 @@ def edit(obj: Obj, name: str | None, editor: str) -> None:  # noqa: C901
             # read it one last time and handle it properly.
             try:
                 data = parse(updated)
-            except yaml.error.YAMLError:
+            except YAMLError:
                 click.echo("Invalid yaml, changes not saved", err=True)
                 return
             if not data:
@@ -1400,7 +1467,7 @@ def edit(obj: Obj, name: str | None, editor: str) -> None:  # noqa: C901
 
         try:
             data = parse(updated)
-        except yaml.error.YAMLError:
+        except YAMLError:
             sys.exit("Invalid yaml")
         else:
             save(data)

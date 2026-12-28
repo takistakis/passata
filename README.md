@@ -8,15 +8,15 @@ the active window's title. Autotyping currently only works on Linux.
 
 ## Installation
 
-Passata requires Python 3.11 or newer, the `click`, `PyYAML`, and `watchdog`
-Python packages, and GnuPG. Linux also needs `libnotify` for error
+Passata requires Python 3.11 or newer, the `click`, `ruamel.yaml`, and
+`watchdog` Python packages, and GnuPG. Linux also needs `libnotify` for error
 notifications.
 
 For Arch Linux, install the shared packages and the packages for your display
 server:
 
 ```bash
-pacman -S python-click python-yaml python-watchdog gnupg libnotify
+pacman -S python-click python-ruamel-yaml python-watchdog gnupg libnotify
 # X11: autotype, menu, and clipboard
 pacman -S xdotool dmenu xsel
 # Wayland: autotype, native menu, and clipboard
@@ -34,7 +34,7 @@ On macOS:
 
 ```bash
 brew install gnupg pinentry-mac
-pip3 install --break-system-packages --upgrade --user click pyyaml watchdog
+pip3 install --break-system-packages --upgrade --user click ruamel.yaml watchdog
 ```
 
 Install passata itself by running `sudo make install`, which also installs the
@@ -111,6 +111,10 @@ An entry is a YAML mapping of field names to values. It can contain a
       keywords:
         - youtube
         - gmail
+
+The database uses YAML 1.2, so unquoted values like `yes`, `off`, `1_000`, or
+`2026-01-01` are plain strings, while `true`, `null`, `08`, or `1e3` are not.
+Quote a value to keep it a string. Duplicate keys are rejected.
 
 Passata decrypts the database before read operations and encrypts it again when
 it changes. The database is sorted automatically, with groups before entries at
