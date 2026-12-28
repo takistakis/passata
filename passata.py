@@ -1448,7 +1448,7 @@ def edit(obj: Obj, name: str | None, editor: str) -> None:  # noqa: C901
         event_handler.last_content = text
         event_handler.last_saved = text
         observer = watchdog.observers.Observer()
-        observer.schedule(event_handler, path=str(directory), recursive=True)
+        observer.schedule(event_handler, path=str(directory), recursive=False)
         observer.start()
 
         try:

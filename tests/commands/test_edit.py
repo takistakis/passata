@@ -39,15 +39,17 @@ class MockObserver:
     def __init__(self) -> None:
         """Initialize with no handler."""
         self.handler: watchdog.events.FileSystemEventHandler | None = None
+        self.recursive: bool | None = None
 
     def schedule(
         self,
         event_handler: watchdog.events.FileSystemEventHandler,
         path: str,  # noqa: ARG002
-        recursive: bool = False,  # noqa: ARG002
+        recursive: bool = False,
     ) -> None:
         """Capture the event handler."""
         self.handler = event_handler
+        self.recursive = recursive
 
     def start(self) -> None:
         """No-op start."""
@@ -341,6 +343,7 @@ def test_edit_on_modified_saves_changes(
 
     monkeypatch.setattr(click, "edit", mock_editor)
     run(["edit", "internet/github"])
+    assert mock_observer.recursive is False
     assert read(db) == dedent("""\
         internet:
           github:
@@ -351,12 +354,20 @@ def test_edit_on_modified_saves_changes(
     """)
 
 
+@pytest.mark.parametrize("atomic", [False, True])
 def test_edit_live_save_is_visible_before_editor_exits(
     db: Path,
     monkeypatch: pytest.MonkeyPatch,
+    atomic: bool,
 ) -> None:
     def mock_editor(filename: str, editor: str) -> None:
-        Path(filename).write_text("password: live-save\n")
+        path = Path(filename)
+        if atomic:
+            replacement = path.with_suffix(".tmp")
+            replacement.write_text("password: live-save\n")
+            replacement.replace(path)
+        else:
+            path.write_text("password: live-save\n")
         deadline = time.monotonic() + 5
         while "password: live-save" not in db.read_text():
             if time.monotonic() >= deadline:
