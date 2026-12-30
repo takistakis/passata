@@ -629,3 +629,66 @@ def test_edit_stamps_only_changed_entries(
           password: changed
           updated_at: {stamping}
     """)
+
+
+def test_edit_null_document_deletes_entry(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    editor: Callable,
+) -> None:
+    editor(updated="~\n")
+    monkeypatch.setattr(click, "confirm", lambda _: True)
+    result = run(["edit", "internet/github"])
+    assert result.exit_code == 0
+    assert "github" not in read(db)
+
+
+def test_edit_on_modified_reports_invalid_database(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock_observer = MockObserver()
+    monkeypatch.setattr(watchdog.observers, "Observer", lambda: mock_observer)
+    original = read(db)
+
+    def mock_editor(filename: str, editor: str) -> None:
+        assert mock_observer.handler is not None
+        path = Path(filename)
+        text = path.read_text()
+        path.write_text("password: changed\nnested: {}\n")
+        mock_observer.handler.on_modified(watchdog.events.FileModifiedEvent(filename))
+        assert read(db) == original
+        path.write_text(text)
+
+    monkeypatch.setattr(click, "edit", mock_editor)
+    result = run(["edit", "internet/github"])
+    assert result.exit_code == 0
+    assert ", changes not saved" in result.output
+    assert read(db) == original
+
+
+def test_edit_on_modified_ignores_vanished_file(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock_observer = MockObserver()
+    monkeypatch.setattr(watchdog.observers, "Observer", lambda: mock_observer)
+    original = read(db)
+
+    def mock_editor(filename: str, editor: str) -> None:
+        assert mock_observer.handler is not None
+        path = Path(filename)
+        text = path.read_text()
+        # Removed before the handler reads it.
+        path.unlink()
+        mock_observer.handler.on_modified(watchdog.events.FileModifiedEvent(filename))
+        # Removed while waiting for the contents to settle.
+        path.write_text("password: transient\n")
+        monkeypatch.setattr(passata.time, "sleep", lambda _: path.unlink())
+        mock_observer.handler.on_modified(watchdog.events.FileModifiedEvent(filename))
+        path.write_text(text)
+
+    monkeypatch.setattr(click, "edit", mock_editor)
+    result = run(["edit", "internet/github"])
+    assert result.exit_code == 0
+    assert read(db) == original

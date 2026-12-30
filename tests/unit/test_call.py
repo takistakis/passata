@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from passata import call
+from passata import call, out
 
 
 def test_call_returns_stdout_when_pipe() -> None:
@@ -78,3 +78,12 @@ def test_call_reports_subprocess_stderr() -> None:
     ):
         call(["gpg"])
     assert mock_run.call_args.kwargs["stderr"] == subprocess.PIPE
+
+
+def test_out_captures_stdout() -> None:
+    mock_result = MagicMock()
+    mock_result.stdout = "output\n"
+    with patch("subprocess.run", return_value=mock_result) as mock_run:
+        assert out(["echo"], input_="in") == "output\n"
+    assert mock_run.call_args.kwargs["stdout"] == subprocess.PIPE
+    assert mock_run.call_args.kwargs["input"] == "in"

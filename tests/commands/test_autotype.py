@@ -326,3 +326,27 @@ def test_get_autotype_keys_invalid_field(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(passata, "send_notification", lambda _: None)
     with pytest.raises(SystemExit):
         passata.get_autotype_keys({"password": "pass", "autotype": 5})
+
+
+@pytest.mark.parametrize("output", ["[]", "not json"])
+def test_active_window_rejects_invalid_hyprland_data(
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+) -> None:
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "instance")
+    monkeypatch.setattr(passata, "out", lambda *_: output)
+    notifications: list[str] = []
+    monkeypatch.setattr(passata, "send_notification", notifications.append)
+    with pytest.raises(SystemExit):
+        passata.active_window()
+    assert notifications == ["Invalid active window data from Hyprland"]
+
+
+def test_keyboard_missing_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    notifications: list[str] = []
+    monkeypatch.setattr(passata, "send_notification", notifications.append)
+    monkeypatch.setattr(passata, "call", lambda _: pytest.fail("typed"))
+    with pytest.raises(SystemExit):
+        passata.keyboard("<username>", {"password": "pass"}, "50")
+    assert notifications == ["username not found"]

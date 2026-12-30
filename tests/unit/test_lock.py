@@ -15,6 +15,7 @@
 # You should have received a copy of the GNU General Public License
 # along with passata.  If not, see <http://www.gnu.org/licenses/>.
 
+import errno
 import fcntl
 from pathlib import Path
 from threading import Thread
@@ -137,3 +138,65 @@ def test_post_write_hook_failure_is_reported_without_changing_status(
     assert "reddit" not in db.read_text()
     with passata.lock_file(db) as lock:
         assert not lock.closed
+
+
+def test_lock_rejects_symlinked_lock_directory(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (tmp_path / "state/passata").mkdir(parents=True)
+    (tmp_path / "state/passata/locks").symlink_to(target)
+    with pytest.raises(SystemExit, match="Lock directory must be a directory"):
+        passata.lock_file(tmp_path / "database.gpg")
+
+
+def test_lock_directory_creation_failure_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = tmp_path / "state-file"
+    state.write_text("")
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    with pytest.raises(SystemExit, match="Couldn't resolve database lock"):
+        passata.lock_file(tmp_path / "database.gpg")
+
+
+def test_lock_file_symlink_is_not_followed(tmp_path: Path) -> None:
+    path = tmp_path / "database.gpg"
+    with passata.lock_file(path):
+        pass
+    lockpath = next((tmp_path / "state/passata/locks").glob("*.lock"))
+    lockpath.unlink()
+    lockpath.symlink_to(tmp_path / "target")
+    with pytest.raises(SystemExit, match="Couldn't open lock file"):
+        passata.lock_file(path)
+    assert not (tmp_path / "target").exists()
+
+
+def test_lock_unexpected_flock_error_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def flock(*_: object) -> None:
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    monkeypatch.setattr(passata.fcntl, "flock", flock)
+    with pytest.raises(SystemExit, match=r"Couldn't lock database: .*No locks"):
+        passata.lock_file(tmp_path / "database.gpg")
+
+
+def test_unlock_failure_is_reported_and_closes_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    lock = passata.lock_file(tmp_path / "database.gpg")
+
+    def flock(*_: object) -> None:
+        raise OSError(errno.EBADF, "Bad file descriptor")
+
+    monkeypatch.setattr(passata.fcntl, "flock", flock)
+    passata.unlock_file(lock)
+    assert lock.closed
+    assert "Couldn't unlock database" in capsys.readouterr().err
+    # Unlocking an already closed lock is a no-op.
+    passata.unlock_file(lock)

@@ -35,3 +35,20 @@ def test_config(tmp_path: Path) -> None:
             filename=str(tmp_path / "config.yml"),
             editor=test_editor,
         )
+
+
+@pytest.mark.parametrize("kind", ["invalid-utf8", "symlink-loop"])
+def test_unreadable_config_is_reported(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    confpath = tmp_path / "config.yml"
+    if kind == "invalid-utf8":
+        confpath.write_bytes(b"database: \xff\n")
+    else:
+        confpath.symlink_to(confpath)
+    monkeypatch.setenv("PASSATA_CONFIG_PATH", str(confpath))
+    result = run(["ls"])
+    assert result.exit_code == 1
+    assert result.output.startswith("Couldn't read configuration:")
