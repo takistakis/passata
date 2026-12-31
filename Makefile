@@ -1,29 +1,33 @@
 PREFIX = /usr/local
 
 install:
-	install -d $(PREFIX)/bin
-	install -C -m 755 passata.py $(PREFIX)/bin/passata
-	install -d $(PREFIX)/share/passata
-	install -C -m 644 wordlists/*.txt $(PREFIX)/share/passata/
+	uv tool install --reinstall .
+
+uninstall:
+	uv tool uninstall passata
+
+install-completion:
 	install -d $(PREFIX)/share/zsh/site-functions
 	install -C -m 644 _passata $(PREFIX)/share/zsh/site-functions/
 
-uninstall:
-	rm -f $(PREFIX)/bin/passata
-	rm -rf $(PREFIX)/share/passata
+uninstall-completion:
 	rm -f $(PREFIX)/share/zsh/site-functions/_passata
 
+fmt:
+	uv run ruff format
+	uv run ruff check --fix
+
 test:
-	uv run ruff format *.py tests
-	uv run ruff check --fix *.py tests
+	uv run ruff format --check
+	uv run ruff check
 	uv run coverage run -m pytest
 	uv run coverage report
 	uv run coverage html
-	uv run mypy passata.py tests/ --disallow-untyped-defs
+	uv run mypy
 
 update:
 	uvx uv-upsync
 	uv lock --upgrade
 	uv sync
 
-.PHONY: install uninstall test update
+.PHONY: install uninstall install-completion uninstall-completion fmt test update

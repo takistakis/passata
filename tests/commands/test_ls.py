@@ -208,6 +208,37 @@ def test_completion_lists_recursive_paths(config: str) -> None:
     assert result.stdout.splitlines() == [*expected, "ls", "--recursive"]
 
 
+def test_completion_lists_wordlists_next_to_executable(tmp_path: Path) -> None:
+    zsh = shutil.which("zsh")
+    if zsh is None:
+        pytest.skip("zsh is not installed")
+    completion = Path(__file__).resolve().parents[2] / "_passata"
+    prefix = tmp_path / "env"
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "bin" / "passata").touch(mode=0o755)
+    (prefix / "share" / "passata").mkdir(parents=True)
+    (prefix / "share" / "passata" / "words.txt").touch()
+    (tmp_path / "shims").mkdir()
+    (tmp_path / "shims" / "passata").symlink_to(prefix / "bin" / "passata")
+    script = """\
+        function _arguments() { :; }
+        source "$1"
+        path=("$2" $path)
+        function _describe() { print -l -- ${(P)2}; }
+        function _files() { :; }
+        _complete_wordlists
+    """
+
+    result = subprocess.run(
+        [zsh, "-f", "-c", script, "zsh", str(completion), str(tmp_path / "shims")],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.splitlines() == ["words"]
+
+
 @pytest.mark.usefixtures("nested_db")
 def test_ls_entry_not_group() -> None:
     result = run(["ls", "server"])

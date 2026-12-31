@@ -8,15 +8,14 @@ the active window's title. Autotyping currently only works on Linux.
 
 ## Installation
 
-Passata requires Python 3.11 or newer, the `click`, `ruamel.yaml`, and
-`watchdog` Python packages, and GnuPG. Linux also needs `libnotify` for error
-notifications.
+Passata requires Python 3.11 or newer and GnuPG. Linux also needs `libnotify`
+for error notifications.
 
 For Arch Linux, install the shared packages and the packages for your display
 server:
 
 ```bash
-pacman -S python-click python-ruamel-yaml python-watchdog gnupg libnotify
+pacman -S gnupg libnotify
 # X11: autotype, menu, and clipboard
 pacman -S xdotool dmenu xsel
 # Wayland: autotype, native menu, and clipboard
@@ -34,11 +33,19 @@ On macOS:
 
 ```bash
 brew install gnupg pinentry-mac
-pip3 install --break-system-packages --upgrade --user click ruamel.yaml watchdog
 ```
 
-Install passata itself by running `sudo make install`, which also installs the
-wordlists and the zsh completion script.
+Install passata itself, along with its Python dependencies and wordlists, with
+[uv](https://docs.astral.sh/uv/) (or `pipx`):
+
+```bash
+uv tool install git+https://github.com/takistakis/passata
+```
+
+From a clone of the repository, `make install` and `make uninstall` do the same
+with `uv tool`. To install the zsh completion script into
+`/usr/local/share/zsh/site-functions`, run `sudo make install-completion`
+(`sudo make uninstall-completion` removes it).
 
 ## Development
 
@@ -46,8 +53,14 @@ This project uses [uv](https://docs.astral.sh/uv/) for dependency management.
 Run the test and quality-check suite with:
 
 ```bash
-uv sync --dev
-make test
+make test  # checks only; run `make fmt` to apply formatting and lint fixes
+```
+
+`scripts/markov.py` is not installed. It regenerates the markov wordlist from
+`/usr/share/dict/words`:
+
+```bash
+uv run scripts/markov.py -o wordlists/markov.txt
 ```
 
 ## Zsh completion

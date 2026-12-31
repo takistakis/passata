@@ -1,11 +1,7 @@
 __pycache__/
 *.pyc
-/build/
 /dist/
-/*.egg-info/
-/.cache/
 /.coverage
 /.pytest_cache/
-/.tox/
 /htmlcov/
 /.venv/

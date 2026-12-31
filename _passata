@@ -208,8 +208,10 @@ _complete_entries() {
 
 _complete_wordlists() {
   local -a wordlists
-  local dir
-  for dir in /usr/local/share/passata /usr/share/passata; do
+  local dir dirs=(/usr/share/passata)
+  # uv/pipx link the executable into their own environment, next to share/
+  (( $+commands[passata] )) && dirs=(${commands[passata]:A:h:h}/share/passata $dirs)
+  for dir in ${(u)dirs}; do
     if [[ -d "$dir" ]]; then
       wordlists+=($dir/*.txt(N:t:r))
     fi

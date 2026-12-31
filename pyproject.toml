@@ -15,7 +15,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "coverage",
-    "ipdb",
     "mypy",
     "pytest",
     "ruff",
@@ -24,8 +23,25 @@ dev = [
 [project.scripts]
 passata = "passata:cli"
 
-[tool.setuptools]
-py-modules = ["passata", "markov"]
+[tool.hatch.build.targets.wheel]
+only-include = ["passata.py"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"wordlists" = "share/passata"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["passata"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+
+[tool.mypy]
+files = ["passata.py", "tests"]
+disallow_untyped_defs = true
 
 [tool.ruff]
 target-version = "py311"
@@ -48,5 +64,5 @@ ignore = [
 "tests/**.py" = ["D100", "D102", "D103", "D104", "PLR2004", "T201"]
 
 [build-system]
-requires = ["setuptools>=77"]
-build-backend = "setuptools.build_meta"
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"

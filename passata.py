@@ -34,6 +34,7 @@ import shlex
 import string
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -54,8 +55,6 @@ if TYPE_CHECKING:  # pragma: no cover
     from collections.abc import Iterator, Sequence
 
     from ruamel.yaml.nodes import ScalarNode
-
-__version__ = "0.2.0"
 
 ENTROPY_WARNING_THRESHOLD = 32
 UPDATED_AT = "updated_at"
@@ -930,7 +929,7 @@ editor_option = click.option(
     help="Path of the configuration file.",
 )
 @click.option("--color/--no-color", default=None, help="Colorize the output.")
-@click.version_option(version=__version__)
+@click.version_option(package_name="passata")
 @click.pass_context
 def cli(ctx: click.Context, config: Path, color: bool | None) -> None:
     """A simple password manager, inspired by pass."""  # noqa: D401
@@ -1150,11 +1149,20 @@ def insert(obj: Obj, name: str, force: bool, password: str) -> None:
     db.write(obj["gpg_id"])
 
 
-WORDLIST_DIRS = [
-    Path(__file__).resolve().parent / "wordlists",
-    Path("/usr/local/share/passata"),
-    Path("/usr/share/passata"),
-]
+# Wheel shared data is installed under the scheme's data path, which differs
+# from sys.prefix for user installs and Debian's /usr/local scheme.
+WORDLIST_DIRS = list(
+    dict.fromkeys(
+        [
+            Path(__file__).resolve().parent / "wordlists",
+            Path(sysconfig.get_path("data")) / "share" / "passata",
+            Path(sysconfig.get_path("data", sysconfig.get_preferred_scheme("user")))
+            / "share"
+            / "passata",
+            Path("/usr/share/passata"),
+        ],
+    ),
+)
 
 CHARSETS = {
     "letters": string.ascii_letters,
@@ -1640,4 +1648,4 @@ def autotype(obj: Obj, sequence: str, delay: str, menu: str | list[str]) -> None
 
 
 if __name__ == "__main__":  # pragma: no cover
-    cli()  # pylint: disable=no-value-for-parameter
+    cli()
